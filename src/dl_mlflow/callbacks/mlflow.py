@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import mlflow
 import torch
@@ -12,6 +13,9 @@ import torch
 from dl_core.core.base_callback import Callback
 from dl_core.core.config_metadata import config_field
 from dl_core.core.registry import register_callback
+
+if TYPE_CHECKING:
+    from dl_core.execution.monitoring import MetricResult
 
 
 def _to_json_safe(value: Any) -> Any:
@@ -84,6 +88,7 @@ def _flatten_dict(
 class MlflowCallback(Callback):
     """Log local training metadata and metrics to MLflow."""
 
+    scope = "main_rank"
     CONFIG_FIELDS = Callback.CONFIG_FIELDS + [
         config_field(
             "experiment_name",
@@ -149,6 +154,8 @@ class MlflowCallback(Callback):
         self.run_id_file = run_id_file
         self.log_config = log_config
         self.run: Any | None = None
+        self._evaluations: dict[str, set[str | int]] = {}
+        self._uploaded_manifest: Path | None = None
 
     def _resolve_experiment_name(self) -> str:
         """Return the MLflow experiment name for the current training run."""
@@ -204,7 +211,7 @@ class MlflowCallback(Callback):
     def _log_artifact_if_exists(self, path: Path, artifact_path: str | None) -> None:
         """Upload one artifact if it exists on disk."""
 
-        if not path.exists():
+        if not path.is_file() or path.is_symlink():
             return
 
         try:
@@ -212,22 +219,19 @@ class MlflowCallback(Callback):
         except Exception as exc:
             self.logger.warning(f"Failed to upload artifact {path.name}: {exc}")
 
-    def _log_directory_if_exists(
-        self,
-        path: Path,
-        artifact_path: str | None,
-    ) -> None:
-        """Upload one artifact directory if it exists on disk."""
-
-        if not path.exists() or not path.is_dir():
-            return
-
-        try:
-            mlflow.log_artifacts(str(path), artifact_path=artifact_path)
-        except Exception as exc:
-            self.logger.warning(
-                f"Failed to upload artifact directory {path.name}: {exc}"
-            )
+    def _log_reports(self, directory: Path) -> None:
+        """Publish reports separately from recovery state and checkpoint aliases."""
+        for name in ("run_info.json", "report.json", "report.html"):
+            self._log_artifact_if_exists(directory / name, directory.name)
+        for name in ("metrics", "plots", "eval", "logs", "tracking", "raw"):
+            root = directory / name
+            if root.is_symlink():
+                continue
+            for path in root.rglob("*"):
+                if path.name.startswith(".") or path.suffix in {".pth", ".pt", ".tmp"}:
+                    continue
+                destination = path.parent.relative_to(directory.parent)
+                self._log_artifact_if_exists(path, destination.as_posix())
 
     def _write_run_id_file(self) -> None:
         """Persist the active run id for sweep bookkeeping when requested."""
@@ -256,6 +260,7 @@ class MlflowCallback(Callback):
         parent_run_id = self._resolve_parent_run_id()
         session_data = {
             "backend": "mlflow",
+            "callback_id": getattr(self, "callback_id", "mlflow"),
             "run_id": self.run.info.run_id,
             "run_name": self._resolve_run_name(),
             "tracking_uri": tracking_uri,
@@ -287,10 +292,37 @@ class MlflowCallback(Callback):
         else:
             self.run = mlflow.start_run(run_name=self._resolve_run_name())
 
+        self._evaluations.clear()
+        self._uploaded_manifest = None
         self._write_run_id_file()
         self._write_tracking_session(tracking_uri)
         if self.log_config:
             self._log_params()
+
+    def on_snapshot(
+        self,
+        split: str,
+        index: int,
+        evaluation_id: str | int,
+        results: Mapping[str, MetricResult],
+    ) -> None:
+        """Publish valid outputs once, even when several evaluations share a step."""
+        if not self.is_main_process() or self.run is None:
+            return
+        seen = self._evaluations.setdefault(split, set())
+        if evaluation_id in seen:
+            return
+        seen.add(evaluation_id)
+        scalars = {
+            key: result.value
+            for key, result in results.items()
+            if result.value is not None
+        }
+        if scalars:
+            try:
+                mlflow.log_metrics(scalars, step=index)
+            except Exception as exc:
+                self.logger.warning(f"Failed to log MLflow metrics: {exc}")
 
     def on_epoch_end(self, epoch: int, logs: dict[str, Any] | None = None) -> None:
         """Log non-phase epoch metrics to MLflow."""
@@ -354,7 +386,7 @@ class MlflowCallback(Callback):
         """Log scalar metrics to MLflow with consistent step numbering."""
         if not self.is_main_process():
             return
-        if self.run is None:
+        if self.run is None or phase in self._evaluations:
             return
 
         scalars = _extract_scalars(logs)
@@ -398,7 +430,7 @@ class MlflowCallback(Callback):
         artifact_manager = getattr(self.trainer, "artifact_manager", None)
         if artifact_manager is not None:
             run_dir = Path(artifact_manager.run_dir)
-            self._log_directory_if_exists(run_dir / "final", "final")
+            self._log_reports(run_dir / "final")
             self._log_artifact_if_exists(run_dir / "config.yaml", None)
         run_status = (logs or {}).get("status", "completed")
         mlflow_status = {
@@ -412,16 +444,29 @@ class MlflowCallback(Callback):
             self.run = None
 
     def on_checkpoint(self, epoch: int, metrics: dict[str, Any]) -> None:
-        """Upload the epoch artifact directory after checkpointing completes."""
+        """Upload only files covered by a published recovery manifest."""
         super().on_checkpoint(epoch, metrics)
-        if not self.is_main_process():
+        if not self.is_main_process() or self.run is None:
             return
-        if self.run is None:
+        recovery = getattr(self.trainer, "recovery", None)
+        if recovery is None:
+            manager = getattr(self.trainer, "artifact_manager", None)
+            if manager is not None and hasattr(manager, "get_epoch_dir"):
+                self._log_reports(Path(manager.get_epoch_dir(epoch)))
+            return
+        manifest = getattr(recovery, "latest_manifest", None)
+        if manifest is None or manifest == self._uploaded_manifest:
             return
 
-        artifact_manager = getattr(self.trainer, "artifact_manager", None)
-        if artifact_manager is None:
-            return
+        from dl_core.recovery.store import committed_files
 
-        epoch_dir = Path(artifact_manager.get_epoch_dir(epoch))
-        self._log_directory_if_exists(epoch_dir, epoch_dir.name)
+        try:
+            files = committed_files(manifest)
+            # The manifest is last. A failed data upload must not publish it.
+            for path in files:
+                destination = path.parent.relative_to(manifest.parent.parent)
+                mlflow.log_artifact(str(path), artifact_path=destination.as_posix())
+        except Exception as exc:
+            self.logger.warning(f"Failed to upload recovery {manifest}: {exc}")
+            return
+        self._uploaded_manifest = manifest
