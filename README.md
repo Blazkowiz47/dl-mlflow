@@ -6,19 +6,17 @@ Local MLflow integration layer for `deep-learning-core`.
 `deep-learning-core` without Azure dependencies. It is the public MLflow
 variant behind `deep-learning-core[mlflow]`.
 
-Current release: `deep-learning-mlflow==0.0.16`.
-Requires `deep-learning-core>=0.1.8,<0.2`.
+`deep-learning-mlflow==0.0.17` requires `deep-learning-core>=0.1.17,<0.2`.
 
-For the unreleased source checkout, use the matching `dl-core` checkout.
-The [named callback and recovery integration](readme/technical/1_callback_and_scaffold.md)
-uses the structured scaffold, snapshot and recovery APIs in that checkout.
+For local development before publication, keep this repository beside
+`dl-core/`. The development lock uses the matching core checkout.
 
-## What's New in 0.0.16?
+## What's New in 0.0.17?
 
-- local MLflow sweep runs nest under their parent, and invalid scalar metrics
-  are omitted from logging
-- runtime extension registration and scaffold setup work with dl-core 0.1.8
-- the development PyTorch requirement is `torch>2.3` without an upper cap
+- The MLflow callback logs valid values from finalized evaluations once per
+  split and evaluation ID, and verifies committed recovery artifacts.
+- The [scaffold extension](readme/technical/1_callback_and_scaffold.md)
+  adds a named callback and preserves existing project settings.
 
 Previous versions are recorded in the [release history](RELEASES.md).
 

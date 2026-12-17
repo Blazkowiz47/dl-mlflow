@@ -3,6 +3,15 @@
 The main README shows only the latest release. This page preserves the
 release-by-release changes.
 
+## 0.0.17
+
+- The MLflow callback logs valid values from finalized evaluations once per
+  split and evaluation ID, and verifies committed recovery artifacts.
+- The scaffold extension
+  adds a named callback and preserves existing project settings.
+- Generated projects require `deep-learning-mlflow>=0.0.17,<0.1` and the
+  package requires `deep-learning-core>=0.1.17,<0.2`.
+
 ## 0.0.16
 
 - local sweep runs nest under the parent MLflow run, and invalid scalar

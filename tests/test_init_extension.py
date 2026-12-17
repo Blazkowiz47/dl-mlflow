@@ -82,7 +82,7 @@ def test_mlflow_init_extension_updates_scaffold_files(context: ScaffoldContext) 
     pyproject_text = context.get_file("pyproject.toml")
     assert '"deep-learning-core"' in pyproject_text
     assert '"deep-learning-core[mlflow]"' not in pyproject_text
-    assert '"deep-learning-mlflow"' in pyproject_text
+    assert '"deep-learning-mlflow>=0.0.17,<0.1"' in pyproject_text
     assert "mlruns/" in context.get_file(".gitignore")
     assert "import dl_mlflow" in context.get_file(Path("src") / "bootstrap.py")
     assert "backend: mlflow" in context.get_file(

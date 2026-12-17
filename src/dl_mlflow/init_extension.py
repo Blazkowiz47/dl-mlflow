@@ -53,7 +53,7 @@ class MlflowInitExtension(InitExtension):
                 "Upgrade deep-learning-core to a version with structured scaffold "
                 "support before running dl-init --with-mlflow."
             )
-        context.add_dependency("deep-learning-mlflow")
+        context.add_dependency("deep-learning-mlflow>=0.0.17,<0.1")
         context.add_gitignore_patterns("mlruns/")
         context.append_bootstrap_import("import dl_mlflow  # noqa: F401")
         context.append_readme_note(
