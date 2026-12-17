@@ -8,9 +8,6 @@ variant behind `deep-learning-core[mlflow]`.
 
 `deep-learning-mlflow==0.0.17` requires `deep-learning-core>=0.1.17,<0.2`.
 
-For local development before publication, keep this repository beside
-`dl-core/`. The development lock uses the matching core checkout.
-
 ## What's New in 0.0.17?
 
 - The MLflow callback logs valid values from finalized evaluations once per

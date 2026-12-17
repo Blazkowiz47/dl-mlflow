@@ -1,6 +1,6 @@
 # Callback And Scaffold
 
-With matching source checkouts, `dl-init --with-mlflow` adds a named
+With dl-core 0.1.17 or later, `dl-init --with-mlflow` adds a named
 callback to `configs/base.yaml`, sets the sweep backend and ignores `mlruns/`.
 It merges missing settings into existing mappings and rejects a conflicting
 backend. The generated callback looks like this.
